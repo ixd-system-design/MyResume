@@ -1,6 +1,9 @@
+// Defines the fields and validation rules for resume items stored in MongoDB.
 import mongoose from 'mongoose';
 
 const resumeItemSchema = new mongoose.Schema({
+  // The API sets this from the signed-in account when it saves an experience.
+  ownerId: { type: String, required: true, match: /^[0-9a-f]{64}$/ },
   job_title: { type: String, required: true, trim: true, maxlength: 100 },
   start_year: { type: Number, required: true, min: 1900, max: 2100, validate: Number.isInteger },
   end_year: { type: Number, min: 1900, max: 2100, validate: Number.isInteger },

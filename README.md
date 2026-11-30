@@ -1,6 +1,6 @@
 # Resume builder demo
 
-A public, shared resume that demonstrates creating, reading, editing, and deleting work experiences with a native HTML form, a Netlify Function API, and MongoDB Atlas. Anyone who can access the site can read, add, edit, or delete entries. Use fictional data only; there is no login or abuse protection.
+A resume builder with Auth0 login, a Netlify Function API, and MongoDB Atlas. Each signed-in account can create, view, edit, and delete its own experiences. Visitors can browse published resumes and open their public links without signing in. Use fictional data because saved experiences and images are public.
 
 ## Prerequisites
 
@@ -10,9 +10,17 @@ A public, shared resume that demonstrates creating, reading, editing, and deleti
 
 ## Run locally
 
-1. Copy `.env.example` to `.env` (do not overwrite an existing file) and set `MONGODB_URI` to your Atlas connection string. Do not commit or share credentials.
-2. Run `npm install` and then `npm run dev`. The dev script runs the latest Netlify CLI through `npx`; the first run may ask to install it. Netlify CLI loads variables from `.env` for local development. Open the local URL printed by the CLI.
-3. Enter a fictional experience and submit it. The shared resume beneath the form reloads from MongoDB. Leave the end year blank for a current role. Use Edit to load an item into the form, Save changes to update it, or Cancel edit to return to adding. Use Delete and confirm to remove an item.
+1. Copy `.env.example` to `.env` if needed. Set `MONGODB_URI` to your Atlas connection string and add the Auth0 values from the setup below.
+2. Run `npm ci` and then `npm run dev`. Netlify CLI loads variables from `.env`. Open the local URL printed by the CLI.
+3. Select **Log in** or **Sign up**, then use **My resume** to manage your experiences. Leave the end year blank for a current role. Use **Open public resume** to view or share the read-only page after saving your first experience.
+
+## Configure Auth0
+
+1. Create a **Single Page Application** for Resume Builder. You can use the same Auth0 tenant and connection as MyPokemon. Register the local origin (typically `http://localhost:8888`) and the deployed Netlify origin in **Allowed Callback URLs**, **Allowed Logout URLs**, and **Allowed Web Origins**.
+2. Create an Auth0 API for Resume Builder with a distinct identifier (for example, `/api/resume-items`) and RS256 signing. In **Application Access Policy**, choose **Per-app authorization** for **User-Delegated Access**, and authorize the Resume Builder SPA in the API's **Application Access** tab. The app uses user sign-in and requires no custom API scopes. [Auth0 client grants](https://auth0.com/docs/get-started/applications/application-access-to-apis-client-grants)
+3. Set `AUTH0_DOMAIN` to the Auth0 domain without `https://`, `AUTH0_CLIENT_ID` to the SPA Client ID, and `AUTH0_AUDIENCE` to the API identifier. Set these locally in `.env` and in Netlify with scope available to Functions. These three values are public and served to the SPA by `GET /api/auth-config`.
+
+New items are assigned to an owner using the verified token issuer and subject. The API derives a stable public resume ID from those values and keeps the original Auth0 subject out of public responses. Each directory entry uses the most recently added experience as its label. Older items without an owner remain visible on the read-only **Sample resume** page.
 
 ### Optional images
 
@@ -24,16 +32,16 @@ Netlify Dev uses a separate local blob store. Use a development MongoDB database
 
 ## API
 
-Each API function in `netlify/functions` defines its own path. The plural resume route reads the collection; the singular route creates, updates, and deletes items. Resume request and response bodies use JSON. The `resume_items` collection is chosen explicitly; no additional index is created.
+Each API function in `netlify/functions` defines its own path. Resume request and response bodies use JSON. The `resume_items` collection is chosen explicitly.
 
-- `GET /api/resume-items` returns the retrieved MongoDB documents as an array, including MongoDB-generated fields.
-- `POST /api/resume-item` accepts `job_title`, `start_year`, optional `end_year`, `employer`, `accomplishment`, and optional `image` (an uploaded image UUID), and returns the created item with HTTP 201.
-- `PUT /api/resume-item?id=<id>` replaces the entire document with the supplied new json data and returns the updated item. Supply all required fields; omitting `end_year` removes its existing value.
-- `DELETE /api/resume-item?id=<id>` deletes an item and returns HTTP 200 with a JSON confirmation containing the deleted `id`.
+- `GET /api/resume-items` returns the sample resume as an array. Add `?resume=<resumeId>` to read one public resume.
+- `GET /api/resume-items?directory=1` returns one preview per account with saved items, with `id`, `job_title`, and `employer`.
+- `GET /api/resume-items?mine=1` requires a bearer access token and returns `{ items, resumeId }` for the signed-in owner.
+- `POST /api/resume-item` requires a bearer access token. It accepts `job_title`, `start_year`, `employer`, `accomplishment`, and optional `end_year`, `url`, and `image`. It assigns ownership and returns the created item with HTTP 201.
+- `PUT /api/resume-item?id=<id>` requires the owner's bearer access token. It replaces the experience fields and returns the updated item. Supply all required fields and any optional fields you want to keep.
+- `DELETE /api/resume-item?id=<id>` requires the owner's bearer access token. It deletes an item and returns HTTP 200 with the deleted `id`.
 
-For PUT and DELETE, `id` is the MongoDB `_id` returned by GET or POST. A missing or malformed ID, invalid JSON, or validation failure returns HTTP 400; an ID that does not exist returns HTTP 404. Other failures return HTTP 500. Mongoose casts and validates item fields; years must be integers from 1900 to 2100. Required text fields are trimmed and limited to 100 characters for title and employer, and 1,000 for accomplishment.
-
-PUT uses `findOneAndReplace` to validate and replace the document while preserving its existing `_id` when the request body omits it. Omitting `end_year` removes it. Replacement also removes other existing fields not supplied; a conflicting `_id` in the body is rejected.
+For PUT and DELETE, `id` is the MongoDB `_id` returned by GET or POST. A missing or invalid token returns HTTP 401. A missing or malformed item ID, invalid JSON, or validation failure returns HTTP 400. A missing item or an item outside the caller's ownership returns HTTP 404. Mongoose casts and validates item fields. Years must be integers from 1900 to 2100. Required text fields are trimmed and limited to 100 characters for title and employer, and 1,000 for accomplishment.
 
 Include the current `image` ID in PUT to retain it; omit it to remove the image reference. The form does this automatically. Deleting or replacing an experience does not immediately delete its image bytes.
 
@@ -53,7 +61,7 @@ Example request body:
 
 ### Image API and cleanup
 
-- `POST /api/image` accepts multipart form data with one `file` field containing the canvas-exported JPEG. It returns HTTP 201 with `{ "id": "<uuid>" }`. Let the browser set the multipart boundary.
+- `POST /api/image` requires a bearer access token and accepts multipart form data with one `file` field containing the canvas-exported JPEG. It returns HTTP 201 with `{ "id": "<uuid>" }`. Let the browser set the multipart boundary.
 - `GET /api/image?id=<uuid>` returns binary JPEG bytes. Missing/malformed IDs return HTTP 400; missing blobs return HTTP 404.
 - Uploads must be nonempty JPEG files no larger than 2 MiB. Invalid multipart or missing files return HTTP 400, unsupported content returns HTTP 415, and oversized files return HTTP 413. The server checks MIME type and signature; it assumes the canvas dimensions and does not fully decode the image. Unsupported methods return HTTP 405; unexpected failures return HTTP 500.
 
@@ -65,11 +73,13 @@ Schedules run automatically only on published deploys. To check cleanup locally 
 
 ## Deploy on Netlify
 
-Push the project to GitHub and connect the repository in the Netlify dashboard. The checked-in `netlify.toml` supplies the publish and function directories, and each function configures its own API path; no build command is needed. In Netlify's environment-variable settings, configure `MONGODB_URI` for the relevant deployment contexts with a scope available to Functions, then deploy. A local `.env` file is not deployed. Use a dedicated least-privileged database user, and ensure Atlas network access permits Netlify's function infrastructure. After deployment, submit fictional data and reload the page to confirm that it persists. Consider appropriate abuse controls before using this public API for anything beyond a demo.
+Push the project to GitHub and connect the repository in the Netlify dashboard. The checked-in `netlify.toml` supplies the publish and function directories. Set `MONGODB_URI`, `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, and `AUTH0_AUDIENCE` for the relevant deployment contexts with a scope available to Functions, then deploy. Use a dedicated least-privileged database user and ensure Atlas network access permits Netlify's function infrastructure. After deployment, submit fictional data and reload the page to confirm that it persists.
 
 ## Manual verification
 
-- Create and edit an experience without an image; current form validation and CRUD should still work.
+- Sign in with two test accounts. Create an experience in each account and verify that **My resume** shows only that account's items and both resumes appear in **Browse resumes**.
+- Log out, open each public link, and verify that experiences and their images display. Try writing without a token, then try editing or deleting the first account's item using the second account's token. Expect HTTP 401 for the anonymous request and HTTP 404 for cross-account writes.
+- Create, edit, and delete an experience without an image. Confirm that item validation still works and that deleting the last experience removes that account from the directory.
 - Select portrait, landscape, square, small, and transparent images. Confirm the square preview fills its canvas and the saved image displays after reload.
 - Edit text without replacing an image, then replace/remove it and save. Cancel an image edit and confirm the stored experience stays unchanged.
 - Try an unreadable file and failed uploads/saves. Confirm useful feedback, preserved previous image state, and retry. Form actions should be disabled during upload.

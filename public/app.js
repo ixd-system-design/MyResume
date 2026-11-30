@@ -1,3 +1,6 @@
+// Runs the resume editor, public resume pages, and the directory in the browser.
+import { initializeAuth, returnedFromAuth0 } from './auth.js';
+
 const form = document.querySelector('#resume-form');
 const formStatus = document.querySelector('#form-status');
 const resumeStatus = document.querySelector('#resume-status');
@@ -12,9 +15,29 @@ const imageCanvas = document.querySelector('#image-canvas');
 const savedImage = document.querySelector('#saved-image');
 const imageStatus = document.querySelector('#image-status');
 const removeImageButton = document.querySelector('#remove-image');
+const publicLink = document.querySelector('#public-link');
+const directoryList = document.querySelector('#directory-list');
+const directoryStatus = document.querySelector('#directory-status');
 let editingId = null;
 let busy = false;
+let getAccessToken = null;
+let mine = false;
+let resumeId = 'sample';
 
+// Build a shareable link that opens a read-only resume.
+function publicResumeUrl(id) {
+  return `/?resume=${encodeURIComponent(id)}`;
+}
+
+// Attach an Auth0 access token to requests that require sign-in.
+async function authorizedFetch(url, options = {}) {
+  if (!getAccessToken) throw new Error('Log in to manage your resume.');
+  const headers = new Headers(options.headers);
+  headers.set('Authorization', `Bearer ${await getAccessToken()}`);
+  return fetch(url, { ...options, headers });
+}
+
+// Pause editing controls while a save, delete, or upload is in progress.
 function setBusy(value) {
   busy = value;
   submitButton.disabled = value;
@@ -25,6 +48,7 @@ function setBusy(value) {
   for (const button of resumeItems.querySelectorAll('button')) button.disabled = value;
 }
 
+// Reset the editor to its empty add form and clear validation feedback.
 function clearForm() {
   editingId = null;
   form.reset();
@@ -41,8 +65,9 @@ function clearForm() {
   }
 }
 
+// Fill the form with an existing experience so its owner can update it.
 function editItem(item) {
-  if (busy) return;
+  if (busy || !mine || !getAccessToken) return;
   clearForm();
   editingId = item._id;
   for (const field of fields) field.value = item[field.name] ?? '';
@@ -54,12 +79,14 @@ function editItem(item) {
   fields[0].focus();
 }
 
+// Leave edit mode and return keyboard focus to the first field.
 cancelEditButton.addEventListener('click', () => {
   clearForm();
   formStatus.textContent = 'Edit cancelled.';
   fields[0].focus();
 });
 
+// Show the image attached to the form and clear any crop preview.
 function showSavedImage() {
   imageCanvas.hidden = true;
   imageCanvas.getContext('2d').clearRect(0, 0, 640, 640);
@@ -69,12 +96,14 @@ function showSavedImage() {
   else savedImage.removeAttribute('src');
 }
 
+// Give the owner a way forward when an attached image cannot be loaded.
 savedImage.addEventListener('error', () => {
   if (!imageId.value || savedImage.hidden) return;
   savedImage.hidden = true;
   imageStatus.textContent = 'Current image unavailable. You can replace or remove it.';
 });
 
+// Clear the form's image reference so the next save removes it from the experience.
 removeImageButton.addEventListener('click', () => {
   if (busy) return;
   imageId.value = '';
@@ -84,6 +113,7 @@ removeImageButton.addEventListener('click', () => {
   imageStatus.textContent = 'Image removed from the form. Save the experience to keep this change.';
 });
 
+// Crop the selected image, upload it with the account token, and keep its ID for saving.
 imageFile.addEventListener('change', async () => {
   const file = imageFile.files[0];
   if (busy || !file) return;
@@ -115,7 +145,7 @@ imageFile.addEventListener('change', async () => {
 
     const upload = new FormData();
     upload.append('file', blob, 'image.jpg');
-    const response = await fetch('/api/image', { method: 'POST', body: upload });
+    const response = await authorizedFetch('/api/image', { method: 'POST', body: upload });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error || 'Unable to upload the image. Please choose it again.');
     if (typeof body.id !== 'string' || !body.id) throw new Error('Upload returned no image ID. Please try again.');
@@ -135,6 +165,7 @@ imageFile.addEventListener('change', async () => {
   }
 });
 
+// Use the browser's form rules and show feedback next to the field.
 function validateField(field) {
   if (field.type === 'text' || field.tagName === 'TEXTAREA') {
     field.setCustomValidity(field.validity.valueMissing || field.value.trim() ? '' : 'Enter a value that is not just whitespace.');
@@ -151,12 +182,16 @@ for (const field of fields) {
   field.addEventListener('blur', () => validateField(field));
 }
 
+// Load the selected resume and show editing controls only in My resume.
 async function loadItems() {
   resumeStatus.textContent = 'Loading experiences…';
   try {
-    const response = await fetch('/api/resume-items');
-    if (!response.ok) throw new Error('Unable to load experiences. Please try again later.');
-    const items = await response.json();
+    const response = mine
+      ? await authorizedFetch('/api/resume-items?mine=1')
+      : await fetch(`/api/resume-items?resume=${encodeURIComponent(resumeId)}`);
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error || 'Unable to load experiences.');
+    const items = mine ? body.items : body;
     const fragment = document.createDocumentFragment();
     for (const item of items) {
       const node = template.content.cloneNode(true);
@@ -169,7 +204,7 @@ async function loadItems() {
         const url = node.querySelector('.item-url');
         const link = url.querySelector('a');
         link.textContent = item.url;
-        // Only web addresses become clickable links in the shared resume.
+        // Only web addresses become clickable links.
         if (/^https?:\/\//i.test(item.url)) link.href = item.url;
         url.hidden = false;
       }
@@ -184,35 +219,66 @@ async function loadItems() {
         image.src = `/api/image?id=${encodeURIComponent(item.image)}`;
         image.hidden = false;
       }
-      const editButton = node.querySelector('.edit-item');
-      const deleteButton = node.querySelector('.delete-item');
-      editButton.setAttribute('aria-label', `Edit ${item.job_title} at ${item.employer}`);
-      deleteButton.setAttribute('aria-label', `Delete ${item.job_title} at ${item.employer}`);
-      editButton.disabled = busy;
-      deleteButton.disabled = busy;
-      editButton.addEventListener('click', () => editItem(item));
-      deleteButton.addEventListener('click', () => deleteItem(item, deleteButton.closest('article')));
+      if (mine) {
+        const editButton = node.querySelector('.edit-item');
+        const deleteButton = node.querySelector('.delete-item');
+        editButton.setAttribute('aria-label', `Edit ${item.job_title} at ${item.employer}`);
+        deleteButton.setAttribute('aria-label', `Delete ${item.job_title} at ${item.employer}`);
+        editButton.disabled = busy;
+        deleteButton.disabled = busy;
+        editButton.addEventListener('click', () => editItem(item));
+        deleteButton.addEventListener('click', () => deleteItem(item, deleteButton.closest('article')));
+      } else {
+        node.querySelector('.item-actions').remove();
+      }
       fragment.append(node);
     }
     resumeItems.replaceChildren(fragment);
-    resumeStatus.textContent = items.length ? '' : 'No experiences yet. Add the first one above.';
+    if (mine) {
+      publicLink.querySelector('a').href = publicResumeUrl(body.resumeId);
+      publicLink.hidden = items.length === 0;
+    }
+    resumeStatus.textContent = items.length ? '' : 'No experiences yet.';
     return true;
-  } catch {
-    resumeStatus.textContent = 'Unable to load experiences. Please refresh the page to try again.';
+  } catch (error) {
+    resumeStatus.textContent = error.message || 'Unable to load experiences. Reload the page to try again.';
     return false;
   }
 }
 
+// List the published resumes visitors can open without signing in.
+async function loadDirectory() {
+  try {
+    const response = await fetch('/api/resume-items?directory=1');
+    if (!response.ok) throw new Error('Directory request failed');
+    const resumes = await response.json();
+    const entries = resumes.map(resume => {
+      const entry = document.createElement('li');
+      const link = document.createElement('a');
+      link.href = publicResumeUrl(resume.id);
+      link.textContent = `${resume.job_title} at ${resume.employer}`;
+      entry.append(link);
+      return entry;
+    });
+    directoryList.replaceChildren(directoryList.firstElementChild, ...entries);
+    directoryStatus.textContent = '';
+  } catch {
+    directoryStatus.textContent = 'Unable to load the resume directory.';
+  }
+}
+
+// Confirm the deletion, send it with the account token, and refresh the resume.
 async function deleteItem(item, article) {
   if (busy || !confirm(`Delete ${item.job_title} at ${item.employer}?`)) return;
   setBusy(true);
   resumeStatus.textContent = 'Deleting experience…';
   try {
-    const response = await fetch(`/api/resume-item?id=${encodeURIComponent(item._id)}`, { method: 'DELETE' });
+    const response = await authorizedFetch(`/api/resume-item?id=${encodeURIComponent(item._id)}`, { method: 'DELETE' });
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
       throw new Error(body.error || 'Unable to delete the experience. Please try again.');
     }
+    void loadDirectory();
     article.remove();
     if (editingId === item._id) {
       clearForm();
@@ -229,9 +295,10 @@ async function deleteItem(item, article) {
   }
 }
 
+// Validate the form and send an authenticated create or update request.
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
-  if (busy) return;
+  if (busy || !mine || !getAccessToken) return;
   formStatus.textContent = '';
   const validity = fields.map(validateField);
   if (validity.includes(false)) {
@@ -248,7 +315,7 @@ form.addEventListener('submit', async (event) => {
   setBusy(true);
   formStatus.textContent = 'Saving experience…';
   try {
-    const response = await fetch(url, {
+    const response = await authorizedFetch(url, {
       method: isEditing ? 'PUT' : 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -257,6 +324,7 @@ form.addEventListener('submit', async (event) => {
       const body = await response.json().catch(() => ({}));
       throw new Error(body.error || 'Unable to save the experience. Please try again.');
     }
+    void loadDirectory();
     if (isEditing) {
       for (const article of resumeItems.querySelectorAll('article')) {
         if (article.dataset.itemId === editingId) article.remove();
@@ -272,4 +340,29 @@ form.addEventListener('submit', async (event) => {
   }
 });
 
-loadItems();
+// Start checking the session while the public directory loads.
+const authReady = initializeAuth().then(getToken => {
+  getAccessToken = getToken;
+}).catch(() => {
+  document.querySelector('#auth-status').textContent = 'Sign-in is unavailable. Reload the page to try again.';
+});
+
+void loadDirectory();
+if (returnedFromAuth0) await authReady;
+const query = new URLSearchParams(location.search);
+mine = query.get('mine') === '1';
+resumeId = query.get('resume') ?? 'sample';
+const sample = !mine && resumeId === 'sample';
+document.querySelector('#resume-heading').textContent = mine ? 'My resume' : sample ? 'KitKat Catson' : 'Public resume';
+if (sample) {
+  const description = document.querySelector('#resume-description');
+  description.textContent = 'Extraordinary Feline';
+  description.hidden = false;
+}
+
+if (mine) {
+  await authReady;
+  document.querySelector('#editor').hidden = !getAccessToken;
+}
+if (mine && !getAccessToken) resumeStatus.textContent = 'Log in to manage your resume.';
+else void loadItems();

@@ -18,6 +18,12 @@ input:focus, textarea:focus, button:focus-visible { outline: 3px solid #80c8b6; 
 button { background: #176050; color: white; border: 0; border-radius: 5px; padding: .7rem 1.2rem; font-weight: 700; cursor: pointer; }
 button:disabled { opacity: .65; cursor: wait; }
 .form-actions, .item-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+/* Keep the account controls usable on both narrow and wide screens. */
+.account-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; }
+#account-name { overflow-wrap: anywhere; }
+#auth-status, #directory-status { margin: .75rem 0 0; }
+#auth-status:empty, #directory-status:empty { display: none; }
+#directory-list { margin-bottom: 0; padding-left: 1.25rem; overflow-wrap: anywhere; }
 button.secondary { background: white; color: #176050; border: 1px solid #176050; }
 .item-actions button { font-size: .8rem; font-weight: 600; padding: .25rem .6rem; }
 @media (hover: hover) and (pointer: fine) {
@@ -43,6 +49,7 @@ button.secondary { background: white; color: #176050; border: 1px solid #176050;
 .resume-footer { color: #52636e; font-size: .875rem; margin-top: 2rem; }
 @media (min-width: 1024px) {
   .layout { max-width: 1280px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .account, .directory, #editor[hidden] + .resume { grid-column: 1 / -1; }
 }
 @media (max-width: 450px) {
   .years { grid-template-columns: 1fr; gap: 0; }

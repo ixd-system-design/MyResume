@@ -5,14 +5,30 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Resume builder demo</title>
   <link rel="stylesheet" href="/styles.css">
+  <!-- Load the Auth0 browser SDK before the app sets up login and resume views. -->
+  <script src="https://cdn.auth0.com/js/auth0-spa-js/2.18/auth0-spa-js.production.js" defer></script>
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <main class="layout">
-    <section class="panel" aria-labelledby="form-heading">
-      <p class="eyebrow">Resume builder demo</p>
-      <h1 id="form-heading">Build a resume</h1>
-      <p>Add a fictional work experience. Entries are public and shared with everyone using this demo.</p>
+    <!-- The app shows account controls and the editor based on the current session. -->
+    <header class="panel account">
+      <h1>Resume builder</h1>
+      <p><a href="#resume-directory">Browse resumes</a></p>
+      <div class="account-actions" id="sign-in" hidden>
+        <button id="login" type="button">Log in</button>
+        <button id="signup" class="secondary" type="button">Sign up</button>
+      </div>
+      <div class="account-actions" id="sign-out" hidden>
+        <span id="account-name"></span>
+        <a href="/?mine=1">My resume</a>
+        <button id="logout" class="secondary" type="button">Log out</button>
+      </div>
+      <p id="auth-status" role="status"></p>
+    </header>
+    <section class="panel" id="editor" aria-labelledby="form-heading" hidden>
+      <h2 id="form-heading">Add an experience</h2>
+      <p>Saved experiences are public. Use fictional details in this demo.</p>
       <form id="resume-form" novalidate>
         <div class="field">
           <label for="job-title">Job title</label>
@@ -66,14 +82,21 @@
     </section>
     <section class="resume" aria-labelledby="resume-heading">
       <header class="resume-header">
-        <p class="eyebrow">Resume</p>
-        <h2 id="resume-heading">KitKat Catson</h2>
-        <p>Extraordinary Feline</p>
+        <h2 id="resume-heading">Resume</h2>
+        <p id="resume-description" hidden></p>
+        <p id="public-link" hidden><a>Open public resume</a></p>
       </header>
       <div id="resume-status" role="status" aria-live="polite">Loading experiences…</div>
       <div id="resume-items"></div>
       <footer class="resume-footer">This is an educational demo in the context of <a href="https://github.com/ixd-system-design/">IXD System Design</a> at Sheridan College.</footer>
     </section>
+    <nav class="panel directory" id="resume-directory" aria-labelledby="directory-heading">
+      <h2 id="directory-heading">Browse resumes</h2>
+      <ul id="directory-list">
+        <li><a href="/?resume=sample">Sample resume · KitKat Catson</a></li>
+      </ul>
+      <p id="directory-status" role="status"></p>
+    </nav>
   </main>
   <template id="resume-item-template">
     <article class="experience">

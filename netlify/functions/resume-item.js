@@ -1,7 +1,12 @@
+// Handles resume writes and checks that each caller owns the item they change.
 import mongoose from "mongoose";
+import { getResumeOwnerId, signInRequired } from "../../server/auth.js";
 import { connectDatabase } from "../../server/database.js";
 import { ResumeItem } from "../../server/models.js";
 
+const editableFields = ["job_title", "start_year", "end_year", "employer", "accomplishment", "url", "image"];
+
+// Create, replace, or delete an experience after verifying the caller's token.
 export default async (request) => {
   if (!["POST", "PUT", "DELETE"].includes(request.method)) {
     return new Response("Method not allowed", {
@@ -10,38 +15,43 @@ export default async (request) => {
     });
   }
 
-  try {
-    await connectDatabase();
+  const ownerId = await getResumeOwnerId(request);
+  if (!ownerId) return signInRequired();
 
-    // Endpoint for creating a new item
-    if (request.method === "POST") {
-      const body = await request.json();
-      const item = new ResumeItem(body); 
-      await item.save();
-      return Response.json(item, { status: 201 });
+  try {
+    const creating = request.method === "POST";
+    const id = new URL(request.url).searchParams.get("id");
+    if (!creating && !mongoose.isObjectIdOrHexString(id)) {
+      return Response.json({ error: "Missing or invalid item ID." }, { status: 400 });
     }
 
-    // We will need an 'id' for PUT and DELETE 
-    const id = new URL(request.url).searchParams.get("id");
-    if (!id) return Response.json({ error: "Missing 'id' parameter." }, { status: 400 });
-
-    // Endpoint for deleting an existing item
+    // Match both IDs in MongoDB so an edit or delete can only affect the caller's item.
+    const filter = { _id: id, ownerId };
     if (request.method === "DELETE") {
-      const item = await ResumeItem.findByIdAndDelete(id);
+      await connectDatabase();
+      const item = await ResumeItem.findOneAndDelete(filter);
       if (!item) return Response.json({ error: "Item not found." }, { status: 404 });
       return Response.json({ message: "Item deleted successfully.", id: item._id });
     }
 
-    // Endpoint for updating an existing item
-    if (request.method === "PUT") {
-      const body = await request.json(); 
-      const item = await ResumeItem.findOneAndReplace(
-        { _id: id }, { ...body },
-        { returnDocument: "after", runValidators: true },
-      );
-      if (!item) return Response.json({ error: "Item not found." }, { status: 404 });
-      return Response.json(item);
+    const body = await request.json();
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return Response.json({ error: "Provide a JSON object for the experience." }, { status: 400 });
     }
+    // Copy experience fields from the request and take ownership from the verified token.
+    const data = { ownerId };
+    for (const field of editableFields) {
+      if (Object.hasOwn(body, field)) data[field] = body[field];
+    }
+
+    await connectDatabase();
+    const item = creating
+      ? await ResumeItem.create(data)
+      : await ResumeItem.findOneAndReplace(filter, data, { returnDocument: "after", runValidators: true });
+    if (!item) return Response.json({ error: "Item not found." }, { status: 404 });
+    const saved = item.toObject();
+    delete saved.ownerId;
+    return Response.json(saved, { status: creating ? 201 : 200 });
   } catch (error) { 
     console.error("API error:", error.name, error.message);
     if (error instanceof mongoose.Error.ValidationError) {

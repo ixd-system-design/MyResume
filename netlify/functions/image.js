@@ -1,9 +1,12 @@
+// Stores images uploaded by signed-in users and serves images for public resumes.
 import { randomUUID } from 'node:crypto';
 import { getStore } from '@netlify/blobs';
+import { getResumeOwnerId, signInRequired } from '../../server/auth.js';
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const headers = { 'Cache-Control': 'no-store' };
 
+// Serve a JPEG on GET or validate and store a signed-in user's upload on POST.
 export default async (request) => {
   if (!['GET', 'POST'].includes(request.method)) {
     return new Response('Method not allowed', { status: 405, headers: { ...headers, Allow: 'GET, POST' } });
@@ -20,6 +23,8 @@ export default async (request) => {
       if (image === null) return Response.json({ error: 'Image not found.' }, { status: 404, headers });
       return new Response(image, { headers: { ...headers, 'Content-Type': 'image/jpeg' } });
     }
+
+    if (!await getResumeOwnerId(request)) return signInRequired();
 
     if (!request.headers.get('content-type')?.toLowerCase().startsWith('multipart/form-data;')) {
       return Response.json({ error: 'Send the image as multipart form data.' }, { status: 400, headers });
