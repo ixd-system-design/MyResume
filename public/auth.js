@@ -11,6 +11,12 @@ export const returnedFromAuth0 = callbackQuery.has('state')
 // Start Auth0, finish any login redirect, and provide a way to request an API token.
 export async function initializeAuth() {
   const response = await fetch('/api/auth-config');
+  // The config endpoint returns JSON null with 503 when Auth0 settings are incomplete.
+  if (response.status === 503 && (await response.json().catch(() => undefined)) === null) {
+    const notice = document.querySelector('#auth-setup-notice');
+    authStatus.replaceChildren(notice.content.cloneNode(true));
+    return null;
+  }
   if (!response.ok) throw new Error('Sign-in is unavailable.');
   const { domain, clientId, audience } = await response.json();
   const client = await window.auth0.createAuth0Client({
