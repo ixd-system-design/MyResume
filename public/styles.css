@@ -22,9 +22,10 @@ button:disabled { opacity: .65; cursor: wait; }
 .account-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; }
 #account-name { overflow-wrap: anywhere; }
 #auth-status, #directory-status { margin: .75rem 0 0; }
-#auth-status:empty, #directory-status:empty { display: none; }
+#auth-status:empty, #directory-status:empty, #directory-list:empty { display: none; }
 #directory-list { margin-bottom: 0; padding-left: 1.25rem; overflow-wrap: anywhere; }
 button.secondary { background: white; color: #176050; border: 1px solid #176050; }
+button.text-button { background: none; color: #176050; padding: 0; text-align: left; text-decoration: underline; }
 .item-actions button { font-size: .8rem; font-weight: 600; padding: .25rem .6rem; }
 @media (hover: hover) and (pointer: fine) {
   .item-actions { opacity: 0; pointer-events: none; }
@@ -32,7 +33,12 @@ button.secondary { background: white; color: #176050; border: 1px solid #176050;
 }
 [hidden] { display: none !important; }
 #form-status { margin: .75rem 0 0; }
-.resume-header { border-bottom: 2px solid #176050; margin-bottom: 1.5rem; }
+#profile-form { border-bottom: 1px solid #d9e1e5; margin-bottom: 1.5rem; padding-bottom: 1.5rem; }
+#profile-fields { border: 0; margin: 0; min-width: 0; padding: 0; }
+#display-name-help { color: #52636e; margin-top: .3rem; }
+#profile-status { margin: .75rem 0 0; }
+#profile-status:empty { display: none; }
+.resume-header { border-bottom: 2px solid #176050; margin-bottom: 1.5rem; overflow-wrap: anywhere; }
 .resume-header p:last-child { color: #52636e; }
 .experience { display: flex; align-items: flex-start; gap: 1rem; border-bottom: 1px solid #d9e1e5; padding-bottom: 1rem; margin-bottom: 1rem; }
 .experience-media { flex: 0 0 96px; }

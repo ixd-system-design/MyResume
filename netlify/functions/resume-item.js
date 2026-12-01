@@ -19,6 +19,7 @@ export default async (request) => {
   if (!ownerId) return signInRequired();
 
   try {
+    // MongoDB assigns the ID on creation. Edits and deletes need an existing item ID.
     const creating = request.method === "POST";
     const id = new URL(request.url).searchParams.get("id");
     if (!creating && !mongoose.isObjectIdOrHexString(id)) {
@@ -45,10 +46,12 @@ export default async (request) => {
     }
 
     await connectDatabase();
+    // A replacement keeps the verified owner and validates the full set of experience fields.
     const item = creating
       ? await ResumeItem.create(data)
       : await ResumeItem.findOneAndReplace(filter, data, { returnDocument: "after", runValidators: true });
     if (!item) return Response.json({ error: "Item not found." }, { status: 404 });
+    // The browser needs the item fields and item ID to show the saved experience.
     const saved = item.toObject();
     delete saved.ownerId;
     return Response.json(saved, { status: creating ? 201 : 200 });

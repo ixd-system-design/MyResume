@@ -14,20 +14,35 @@
     <!-- The app shows account controls and the editor based on the current session. -->
     <header class="panel account">
       <h1>Resume builder</h1>
-      <p><a href="#resume-directory">Browse resumes</a></p>
+      <p><button id="browse-resumes" class="text-button" type="button">Browse resumes</button></p>
       <div class="account-actions" id="sign-in" hidden>
         <button id="login" type="button">Log in</button>
-        <button id="signup" class="secondary" type="button">Sign up</button>
       </div>
       <div class="account-actions" id="sign-out" hidden>
         <span id="account-name"></span>
-        <a href="/?mine=1">My resume</a>
+        <button id="my-resume" class="secondary" type="button">My resume</button>
         <button id="logout" class="secondary" type="button">Log out</button>
       </div>
       <p id="auth-status" role="status"></p>
-      <template id="auth-setup-notice">Auth0 isn’t configured yet. Follow the <a href="https://github.com/ixd-system-design/MyResume/blob/master/README.md#configure-auth0">Auth0 setup steps in the README</a> to enable login.</template>
+      <template id="auth-setup-notice">
+        Auth0 isn’t configured yet. Register an Auth0 API with the identifier <code>/api/resume-items</code>
+        and set <code>AUTH0_DOMAIN</code> and <code>AUTH0_CLIENT_ID</code>.
+        Follow the <a href="https://github.com/ixd-system-design/MyResume/blob/master/README.md#configure-auth0">Auth0 setup steps in the README</a> to enable login.
+      </template>
     </header>
-    <section class="panel" id="editor" aria-labelledby="form-heading" hidden>
+    <section class="panel" id="editor" aria-label="Resume editor" hidden>
+      <form id="profile-form" aria-labelledby="profile-heading">
+        <h2 id="profile-heading">Public profile</h2>
+        <fieldset id="profile-fields" disabled>
+          <div class="field">
+            <label for="display-name">Public display name</label>
+            <input id="display-name" type="text" maxlength="80" aria-describedby="display-name-help">
+            <small id="display-name-help">Name as it appears on your public resume.</small>
+          </div>
+          <button id="save-display-name" class="secondary" type="submit">Save display name</button>
+        </fieldset>
+        <p id="profile-status" role="status"></p>
+      </form>
       <h2 id="form-heading">Add an experience</h2>
       <p>Saved experiences are public. Use fictional details in this demo.</p>
       <form id="resume-form" novalidate>
@@ -81,23 +96,19 @@
         <p id="form-status" role="status" aria-live="polite"></p>
       </form>
     </section>
-    <section class="resume" aria-labelledby="resume-heading">
+    <section class="resume" id="resume-panel" aria-labelledby="resume-heading" hidden>
       <header class="resume-header">
-        <h2 id="resume-heading">Resume</h2>
-        <p id="resume-description" hidden></p>
-        <p id="public-link" hidden><a>Open public resume</a></p>
+        <h2 id="resume-heading" tabindex="-1">Resume</h2>
       </header>
       <div id="resume-status" role="status" aria-live="polite">Loading experiences…</div>
       <div id="resume-items"></div>
       <footer class="resume-footer">This is an educational demo in the context of <a href="https://github.com/ixd-system-design/">IXD System Design</a> at Sheridan College.</footer>
     </section>
-    <nav class="panel directory" id="resume-directory" aria-labelledby="directory-heading">
-      <h2 id="directory-heading">Browse resumes</h2>
-      <ul id="directory-list">
-        <li><a href="/?resume=sample">Sample resume · KitKat Catson</a></li>
-      </ul>
-      <p id="directory-status" role="status"></p>
-    </nav>
+    <section class="panel directory" aria-labelledby="directory-heading">
+      <h2 id="directory-heading" tabindex="-1">Browse resumes</h2>
+      <ul id="directory-list"></ul>
+      <p id="directory-status" role="status">Loading resumes…</p>
+    </section>
   </main>
   <template id="resume-item-template">
     <article class="experience">

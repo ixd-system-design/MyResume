@@ -1,8 +1,16 @@
 // Runs the resume editor, public resume pages, and the directory in the browser.
-import { initializeAuth, returnedFromAuth0 } from './auth.js';
+import { initializeAuth } from './auth.js';
 
 const form = document.querySelector('#resume-form');
 const formStatus = document.querySelector('#form-status');
+const editor = document.querySelector('#editor');
+const resumePanel = document.querySelector('#resume-panel');
+const resumeHeading = document.querySelector('#resume-heading');
+const profileForm = document.querySelector('#profile-form');
+const profileFields = document.querySelector('#profile-fields');
+const displayName = document.querySelector('#display-name');
+const saveDisplayName = document.querySelector('#save-display-name');
+const profileStatus = document.querySelector('#profile-status');
 const resumeStatus = document.querySelector('#resume-status');
 const resumeItems = document.querySelector('#resume-items');
 const template = document.querySelector('#resume-item-template');
@@ -15,19 +23,15 @@ const imageCanvas = document.querySelector('#image-canvas');
 const savedImage = document.querySelector('#saved-image');
 const imageStatus = document.querySelector('#image-status');
 const removeImageButton = document.querySelector('#remove-image');
-const publicLink = document.querySelector('#public-link');
+const browseResumes = document.querySelector('#browse-resumes');
+const myResume = document.querySelector('#my-resume');
+const directoryHeading = document.querySelector('#directory-heading');
 const directoryList = document.querySelector('#directory-list');
 const directoryStatus = document.querySelector('#directory-status');
 let editingId = null;
 let busy = false;
-let getAccessToken = null;
-let mine = false;
-let resumeId = 'sample';
-
-// Build a shareable link that opens a read-only resume.
-function publicResumeUrl(id) {
-  return `/?resume=${encodeURIComponent(id)}`;
-}
+let currentView = null;
+let getAccessToken;
 
 // Attach an Auth0 access token to requests that require sign-in.
 async function authorizedFetch(url, options = {}) {
@@ -44,6 +48,8 @@ function setBusy(value) {
   cancelEditButton.disabled = value;
   imageFile.disabled = value;
   removeImageButton.disabled = value;
+  displayName.disabled = value;
+  saveDisplayName.disabled = value;
   for (const field of fields) field.disabled = value;
   for (const button of resumeItems.querySelectorAll('button')) button.disabled = value;
 }
@@ -67,7 +73,7 @@ function clearForm() {
 
 // Fill the form with an existing experience so its owner can update it.
 function editItem(item) {
-  if (busy || !mine || !getAccessToken) return;
+  if (busy || !currentView?.isMyResume) return;
   clearForm();
   editingId = item._id;
   for (const field of fields) field.value = item[field.name] ?? '';
@@ -182,66 +188,72 @@ for (const field of fields) {
   field.addEventListener('blur', () => validateField(field));
 }
 
-// Load the selected resume and show editing controls only in My resume.
-async function loadItems() {
+// Fill the template for each experience. Editing controls belong to My resume.
+function renderItems(items, isMyResume) {
+  const fragment = document.createDocumentFragment();
+  for (const item of items) {
+    const node = template.content.cloneNode(true);
+    node.querySelector('article').dataset.itemId = item._id;
+    node.querySelector('.job-title').textContent = item.job_title;
+    node.querySelector('.employer').textContent = item.employer;
+    node.querySelector('.dates').textContent = `${item.start_year} – ${item.end_year ?? 'Present'}`;
+    node.querySelector('.accomplishment').textContent = item.accomplishment;
+    if (item.url) {
+      const url = node.querySelector('.item-url');
+      const link = url.querySelector('a');
+      link.textContent = item.url;
+      // Only web addresses become clickable links.
+      if (/^https?:\/\//i.test(item.url)) link.href = item.url;
+      url.hidden = false;
+    }
+    if (item.image) {
+      node.querySelector('.experience-media').hidden = false;
+      const image = node.querySelector('.experience-image');
+      image.alt = `Image for ${item.job_title} at ${item.employer}`;
+      image.addEventListener('error', () => {
+        image.hidden = true;
+        image.nextElementSibling.hidden = false;
+      });
+      image.src = `/api/image?id=${encodeURIComponent(item.image)}`;
+      image.hidden = false;
+    }
+    if (isMyResume) {
+      const editButton = node.querySelector('.edit-item');
+      const deleteButton = node.querySelector('.delete-item');
+      editButton.setAttribute('aria-label', `Edit ${item.job_title} at ${item.employer}`);
+      deleteButton.setAttribute('aria-label', `Delete ${item.job_title} at ${item.employer}`);
+      editButton.disabled = busy;
+      deleteButton.disabled = busy;
+      editButton.addEventListener('click', () => editItem(item));
+      deleteButton.addEventListener('click', () => deleteItem(item, deleteButton.closest('article')));
+    } else {
+      node.querySelector('.item-actions').remove();
+    }
+    fragment.append(node);
+  }
+  resumeItems.replaceChildren(fragment);
+}
+
+// Fetch the selected resume and update its status.
+async function loadItems(view) {
+  const { isMyResume, resumeId } = view;
   resumeStatus.textContent = 'Loading experiences…';
   try {
-    const response = mine
+    const response = isMyResume
       ? await authorizedFetch('/api/resume-items?mine=1')
       : await fetch(`/api/resume-items?resume=${encodeURIComponent(resumeId)}`);
     const body = await response.json();
+    // A slow response for the previous resume must stay off the current page.
+    if (view !== currentView) return false;
     if (!response.ok) throw new Error(body.error || 'Unable to load experiences.');
-    const items = mine ? body.items : body;
-    const fragment = document.createDocumentFragment();
-    for (const item of items) {
-      const node = template.content.cloneNode(true);
-      node.querySelector('article').dataset.itemId = item._id;
-      node.querySelector('.job-title').textContent = item.job_title;
-      node.querySelector('.employer').textContent = item.employer;
-      node.querySelector('.dates').textContent = `${item.start_year} – ${item.end_year ?? 'Present'}`;
-      node.querySelector('.accomplishment').textContent = item.accomplishment;
-      if (item.url) {
-        const url = node.querySelector('.item-url');
-        const link = url.querySelector('a');
-        link.textContent = item.url;
-        // Only web addresses become clickable links.
-        if (/^https?:\/\//i.test(item.url)) link.href = item.url;
-        url.hidden = false;
-      }
-      if (item.image) {
-        node.querySelector('.experience-media').hidden = false;
-        const image = node.querySelector('.experience-image');
-        image.alt = `Image for ${item.job_title} at ${item.employer}`;
-        image.addEventListener('error', () => {
-          image.hidden = true;
-          image.nextElementSibling.hidden = false;
-        });
-        image.src = `/api/image?id=${encodeURIComponent(item.image)}`;
-        image.hidden = false;
-      }
-      if (mine) {
-        const editButton = node.querySelector('.edit-item');
-        const deleteButton = node.querySelector('.delete-item');
-        editButton.setAttribute('aria-label', `Edit ${item.job_title} at ${item.employer}`);
-        deleteButton.setAttribute('aria-label', `Delete ${item.job_title} at ${item.employer}`);
-        editButton.disabled = busy;
-        deleteButton.disabled = busy;
-        editButton.addEventListener('click', () => editItem(item));
-        deleteButton.addEventListener('click', () => deleteItem(item, deleteButton.closest('article')));
-      } else {
-        node.querySelector('.item-actions').remove();
-      }
-      fragment.append(node);
-    }
-    resumeItems.replaceChildren(fragment);
-    if (mine) {
-      publicLink.querySelector('a').href = publicResumeUrl(body.resumeId);
-      publicLink.hidden = items.length === 0;
-    }
+    const items = isMyResume ? body.items : body;
+    renderItems(items, isMyResume);
     resumeStatus.textContent = items.length ? '' : 'No experiences yet.';
     return true;
   } catch (error) {
-    resumeStatus.textContent = error.message || 'Unable to load experiences. Reload the page to try again.';
+    if (view === currentView) {
+      resumeStatus.textContent = error.message || 'Unable to load experiences. Reload the page to try again.';
+    }
     return false;
   }
 }
@@ -254,22 +266,73 @@ async function loadDirectory() {
     const resumes = await response.json();
     const entries = resumes.map(resume => {
       const entry = document.createElement('li');
-      const link = document.createElement('a');
-      link.href = publicResumeUrl(resume.id);
-      link.textContent = `${resume.job_title} at ${resume.employer}`;
-      entry.append(link);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'text-button';
+      button.textContent = resume.displayName || `${resume.job_title} at ${resume.employer}`;
+      button.addEventListener('click', () => showResume({ isMyResume: false, resumeId: resume.id }));
+      entry.append(button);
       return entry;
     });
-    directoryList.replaceChildren(directoryList.firstElementChild, ...entries);
-    directoryStatus.textContent = '';
+    directoryList.replaceChildren(...entries);
+    directoryStatus.textContent = resumes.length ? '' : 'No public resumes yet.';
   } catch {
     directoryStatus.textContent = 'Unable to load the resume directory.';
   }
 }
 
+// The browser reads only the name the owner chose to publish.
+async function loadProfile(view) {
+  const { isMyResume, resumeId } = view;
+  try {
+    const response = isMyResume
+      ? await authorizedFetch('/api/resume-profile')
+      : await fetch(`/api/resume-profile?resume=${encodeURIComponent(resumeId)}`);
+    if (!response.ok) throw new Error('Profile request failed');
+    const profile = await response.json();
+    if (view !== currentView) return;
+    if (isMyResume) displayName.value = profile.displayName;
+    else if (profile.displayName) resumeHeading.textContent = profile.displayName;
+  } catch {
+    if (isMyResume && view === currentView) {
+      profileStatus.textContent = 'Could not load your public name. You can enter and save a new one.';
+    }
+  } finally {
+    if (isMyResume && view === currentView) profileFields.disabled = false;
+  }
+}
+
+// Save the name separately from the experiences on this resume.
+profileForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (busy || profileFields.disabled || !currentView?.isMyResume) return;
+  const view = currentView;
+  setBusy(true);
+  profileStatus.textContent = 'Saving display name…';
+  try {
+    const response = await authorizedFetch('/api/resume-profile', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: displayName.value })
+    });
+    const profile = await response.json();
+    if (!response.ok) throw new Error(profile.error || 'Could not save the display name.');
+    if (currentView?.isMyResume) displayName.value = profile.displayName;
+    if (view === currentView) {
+      profileStatus.textContent = profile.displayName ? 'Public display name saved.' : 'Public display name removed.';
+    }
+    await loadDirectory();
+  } catch (error) {
+    if (view === currentView) profileStatus.textContent = error.message || 'Could not save the display name.';
+  } finally {
+    setBusy(false);
+  }
+});
+
 // Confirm the deletion, send it with the account token, and refresh the resume.
 async function deleteItem(item, article) {
   if (busy || !confirm(`Delete ${item.job_title} at ${item.employer}?`)) return;
+  const view = currentView;
   setBusy(true);
   resumeStatus.textContent = 'Deleting experience…';
   try {
@@ -278,18 +341,20 @@ async function deleteItem(item, article) {
       const body = await response.json().catch(() => ({}));
       throw new Error(body.error || 'Unable to delete the experience. Please try again.');
     }
-    void loadDirectory();
     article.remove();
-    if (editingId === item._id) {
+    if (view === currentView && editingId === item._id) {
       clearForm();
       formStatus.textContent = 'The experience you were editing was deleted.';
     }
-    if (await loadItems()) {
+    const refreshed = currentView?.isMyResume && await loadItems(currentView);
+    if (view === currentView && refreshed) {
       resumeStatus.textContent = resumeItems.children.length ? 'Experience deleted.' : 'Experience deleted. No experiences yet.';
+    } else if (view === currentView) {
+      resumeStatus.textContent = 'Experience deleted, but the resume could not be refreshed.';
     }
-    else resumeStatus.textContent = 'Experience deleted, but the resume could not be refreshed.';
+    await loadDirectory();
   } catch (error) {
-    resumeStatus.textContent = error.message || 'Unable to delete the experience. Please try again.';
+    if (view === currentView) resumeStatus.textContent = error.message || 'Unable to delete the experience. Please try again.';
   } finally {
     setBusy(false);
   }
@@ -298,7 +363,8 @@ async function deleteItem(item, article) {
 // Validate the form and send an authenticated create or update request.
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
-  if (busy || !mine || !getAccessToken) return;
+  if (busy || !currentView?.isMyResume) return;
+  const view = currentView;
   formStatus.textContent = '';
   const validity = fields.map(validateField);
   if (validity.includes(false)) {
@@ -324,45 +390,72 @@ form.addEventListener('submit', async (event) => {
       const body = await response.json().catch(() => ({}));
       throw new Error(body.error || 'Unable to save the experience. Please try again.');
     }
-    void loadDirectory();
-    if (isEditing) {
-      for (const article of resumeItems.querySelectorAll('article')) {
-        if (article.dataset.itemId === editingId) article.remove();
+    if (view === currentView) {
+      if (isEditing) {
+        for (const article of resumeItems.querySelectorAll('article')) {
+          if (article.dataset.itemId === editingId) article.remove();
+        }
+      }
+      clearForm();
+      formStatus.textContent = isEditing ? 'Experience updated.' : 'Experience saved.';
+    }
+    if (currentView?.isMyResume) {
+      const refreshed = await loadItems(currentView);
+      if (!refreshed && view === currentView) {
+        formStatus.textContent = 'Experience saved, but the resume could not be refreshed.';
       }
     }
-    clearForm();
-    formStatus.textContent = isEditing ? 'Experience updated.' : 'Experience saved.';
-    if (!await loadItems()) formStatus.textContent = 'Experience saved, but the resume could not be refreshed.';
+    await loadDirectory();
   } catch (error) {
-    formStatus.textContent = error.message || 'Unable to save the experience. Please try again.';
+    if (view === currentView) formStatus.textContent = error.message || 'Unable to save the experience. Please try again.';
   } finally {
     setBusy(false);
   }
 });
 
-// Start checking the session while the public directory loads.
-const authReady = initializeAuth().then(getToken => {
-  getAccessToken = getToken;
-}).catch(() => {
-  document.querySelector('#auth-status').textContent = 'Sign-in is unavailable. Reload the page to try again.';
-});
+// Return to the directory without leaving this page.
+function showDirectory() {
+  currentView = null;
+  editor.hidden = true;
+  resumePanel.hidden = true;
+  resumeItems.replaceChildren();
+  directoryHeading.focus();
+}
 
+// Pick the resume to show. The directory passes a public ID, and My resume uses the token.
+function showResume(view) {
+  const { isMyResume, resumeId } = view;
+  if (isMyResume && !getAccessToken) return;
+  if (currentView?.isMyResume === isMyResume && currentView.resumeId === resumeId) {
+    resumeHeading.focus();
+    return;
+  }
+  currentView = view;
+  editor.hidden = !isMyResume;
+  resumePanel.hidden = false;
+  resumeItems.replaceChildren();
+  resumeHeading.textContent = isMyResume ? 'My resume' : 'Public resume';
+  resumeHeading.focus();
+  if (isMyResume) {
+    clearForm();
+    formStatus.textContent = '';
+    displayName.value = '';
+    profileStatus.textContent = '';
+    profileFields.disabled = true;
+  }
+  void loadItems(view);
+  void loadProfile(view);
+}
+
+browseResumes.addEventListener('click', showDirectory);
+myResume.addEventListener('click', () => showResume({ isMyResume: true }));
+
+// Let visitors browse the directory while Auth0 checks for a session.
 void loadDirectory();
-if (returnedFromAuth0) await authReady;
-const query = new URLSearchParams(location.search);
-mine = query.get('mine') === '1';
-resumeId = query.get('resume') ?? 'sample';
-const sample = !mine && resumeId === 'sample';
-document.querySelector('#resume-heading').textContent = mine ? 'My resume' : sample ? 'KitKat Catson' : 'Public resume';
-if (sample) {
-  const description = document.querySelector('#resume-description');
-  description.textContent = 'Extraordinary Feline';
-  description.hidden = false;
+try {
+  const session = await initializeAuth();
+  getAccessToken = session?.getAccessToken;
+  if (session?.loggedInNow) showResume({ isMyResume: true });
+} catch {
+  document.querySelector('#auth-status').textContent = 'Could not start sign-in. If you’re working locally, use npm run dev and reload the page.';
 }
-
-if (mine) {
-  await authReady;
-  document.querySelector('#editor').hidden = !getAccessToken;
-}
-if (mine && !getAccessToken) resumeStatus.textContent = 'Log in to manage your resume.';
-else void loadItems();
